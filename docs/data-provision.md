@@ -15,9 +15,9 @@ go to Waterpark instead.
 |---|---|
 | Storage format | **Zarr v3** |
 | Grid | **HEALPix**, `nest` indexing, on the reference ellipsoid **(draft: exact ellipsoid and latitude convention)** |
-| Grid description | A scalar grid mapping variable (e.g. `crs`) with `grid_mapping_name: healpix`, the resolution (`healpix_nside` or `refinement_level`), the indexing scheme and the ellipsoid parameters **(draft: attribute names)** |
+| Grid description | A scalar grid mapping variable (e.g. `crs`) with `grid_mapping_name: healpix`, the resolution (`healpix_nside` or `refinement_level`), the indexing scheme (`nest` or the CF spelling `nested`) and the ellipsoid parameters **(draft: attribute names)** |
 | Cell dimension | Named `cell`, last dimension of every variable. Full sphere: `12 · nside²` cells. Regional data: a `cell` coordinate with the HEALPix indices |
-| Resolution pyramid | One group per zoom level (`z0`, `z1`, … up to native), coarser levels by averaging **(draft: which levels are mandatory)** |
+| Resolution pyramid | One group per zoom level, coarser levels by averaging **(draft: which levels are mandatory)**. Either directly below the root (`z0`, `z1`, … up to native) or, for several output frequencies in one store, as a datatree `<frequency>/<method>/level_NN` (e.g. `1hr/point/level_10`, as on Waterpark); the validator checks every group with data on `cell` |
 | Metadata | CF-style: `units` (required), `standard_name` or `long_name`, `grid_mapping` on every data variable. Global `title`, `institution`, `source`, `license`, `references` |
 | Time | Monotonic, no duplicates, CF-encoded |
 | Chunking | Roughly 16 to 256 MiB uncompressed per chunk. Use Zarr v3 sharding to keep object counts on S3 manageable |
