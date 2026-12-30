@@ -6,8 +6,10 @@ Usage
     python validate_healpix_zarr.py /path/to/store.zarr
     python validate_healpix_zarr.py s3://bucket/store.zarr --endpoint-url https://s3.example.org --anon
 
-The store may hold a single zoom level (data variables at the root) or one
-child group per zoom level (e.g. ``z0/``, ``z1/`` ... or ``zoom_8/``).
+The store may hold a single zoom level (data variables at the root), one
+child group per zoom level (e.g. ``z0/``, ``z1/`` ... or ``zoom_8/``), or a
+datatree with the levels further down (e.g. ``1hr/point/level_10``): every
+group with data on the cell dimension is checked as one zoom level.
 
 Exit code is 1 if any ERROR was found (or any WARN with ``--strict``).
 
@@ -37,6 +39,8 @@ class Convention:
     --------
     >>> Convention().required_order
     'nest'
+    >>> Convention().order_aliases
+    ('nest', 'nested')
     >>> Convention(cell_dim="ncells").cell_dim
     'ncells'
     """
@@ -47,6 +51,8 @@ class Convention:
     level_attrs: tuple[str, ...] = ("refinement_level", "healpix_level", "zoom")
     order_attrs: tuple[str, ...] = ("healpix_order", "indexing_scheme")
     required_order: str = "nest"
+    # accepted spellings of required_order ("nested" is the CF word)
+    order_aliases: tuple[str, ...] = ("nest", "nested")
     ellipsoid_attr_sets: tuple[tuple[str, ...], ...] = (
         ("semi_major_axis", "inverse_flattening"),
         ("semi_major_axis", "semi_minor_axis"),
@@ -187,6 +193,11 @@ def check_grid_mapping(attrs: Attrs, rep: Report, where: str, allow_spherical: b
     8
     >>> r.errors
     []
+    >>> nested = {"refinement_level": 2, "indexing_scheme": "nested", "reference_ellipsoid_name": "WGS 84"}
+    >>> check_grid_mapping(nested, r, "/", allow_spherical=False)
+    4
+    >>> r.errors
+    []
     >>> check_grid_mapping({"refinement_level": 2, "indexing_scheme": "ring"}, r, "/", allow_spherical=False)
     4
     >>> r.errors
@@ -211,7 +222,7 @@ def check_grid_mapping(attrs: Attrs, rep: Report, where: str, allow_spherical: b
     key, order = _first(attrs, CONVENTION.order_attrs)
     if key is None:
         rep.error(where, f"grid mapping lacks indexing scheme ({CONVENTION.order_attrs})")
-    elif str(order).lower() != CONVENTION.required_order:
+    elif str(order).lower() not in CONVENTION.order_aliases:
         rep.error(where, f"{key}='{order}', expected '{CONVENTION.required_order}'")
 
     has_ellipsoid = any(all(a in attrs for a in s) for s in CONVENTION.ellipsoid_attr_sets)
@@ -314,6 +325,13 @@ def check_variables(
     ["[/:tas] missing attribute 'units'"]
     >>> r.warnings
     ["[/:tas] 'cell' is not the last dimension ('cell', 'time'); this hurts spatial chunking"]
+    >>> import tempfile
+    >>> with tempfile.TemporaryDirectory() as d:  # one small chunk per level: no warning
+    ...     _ = _demo().to_zarr(f"{d}/s.zarr", zarr_format=3, consolidated=False)
+    ...     r = Report()
+    ...     check_variables(_demo(), zarr.open_group(f"{d}/s.zarr", mode="r"), "crs", r, "/")
+    >>> r.warnings
+    []
     """
     cdim = CONVENTION.cell_dim
     lo, hi = CONVENTION.chunk_mib
@@ -342,10 +360,50 @@ def check_variables(
         mib = float(np.prod(arr.chunks)) * arr.dtype.itemsize / 2**20
         extra = f", shards {arr.shards}" if arr.shards else ""
         rep.info(w, f"chunks {arr.chunks} = {mib:.1f} MiB uncompressed{extra}")
-        if mib < lo:
+        # a chunk with all cells of a coarse level is small, but the level is one object
+        whole_level = arr.chunks[v.dims.index(cdim)] >= arr.shape[v.dims.index(cdim)]
+        if mib < lo and not whole_level:
             rep.warn(w, f"chunks are small ({mib:.2f} MiB < {lo:g} MiB): many objects on S3")
         elif mib > hi:
             rep.warn(w, f"chunks are large ({mib:.0f} MiB > {hi:g} MiB): slow partial reads")
+
+
+def _has_cells(group: zarr.Group) -> bool:
+    return any(
+        CONVENTION.cell_dim in (getattr(a.metadata, "dimension_names", None) or ()) for _, a in group.arrays()
+    )
+
+
+def level_groups(root: zarr.Group) -> list[str | None]:
+    """Paths of the groups holding data on the cell dimension (``None``: the root itself).
+
+    Examples
+    --------
+    >>> import tempfile
+    >>> with tempfile.TemporaryDirectory() as d:
+    ...     opts = {"zarr_format": 3, "consolidated": False}
+    ...     for path in ("z0", "z1"):
+    ...         _ = _demo(zoom=int(path[1])).to_zarr(f"{d}/flat.zarr", group=path, **opts)
+    ...     for path in ("1hr/point/level_00", "1hr/point/level_01", "3hr/point/level_00"):
+    ...         _ = _demo(zoom=int(path[-1])).to_zarr(f"{d}/tree.zarr", group=path, **opts)
+    ...     _ = _demo().to_zarr(f"{d}/single.zarr", zarr_format=3, consolidated=False)
+    ...     [level_groups(zarr.open_group(f"{d}/{s}.zarr", mode="r")) for s in ("flat", "tree", "single")]
+    [['z0', 'z1'], ['1hr/point/level_00', '1hr/point/level_01', '3hr/point/level_00'], [None]]
+    """
+    if _has_cells(root):
+        return [None]
+    found: list[str | None] = []
+
+    def walk(group: zarr.Group, prefix: str) -> None:
+        for name, child in sorted(group.groups()):
+            path = f"{prefix}{name}"
+            if _has_cells(child):
+                found.append(path)
+            else:
+                walk(child, f"{path}/")
+
+    walk(root, "")
+    return found
 
 
 def validate_store(
@@ -377,14 +435,9 @@ def validate_store(
         if a not in root.attrs:
             rep.warn("/", f"missing global attribute '{a}'")
 
-    root_has_cells = any(
-        CONVENTION.cell_dim in (getattr(a.metadata, "dimension_names", None) or ()) for _, a in root.arrays()
-    )
-    levels: list[str | None] = (
-        [None] if root_has_cells else list[str | None](sorted(name for name, _ in root.groups()))
-    )
+    levels = level_groups(root)
     if not levels:
-        rep.error("/", "no HEALPix data at the root and no child groups")
+        rep.error("/", f"no group with data on the {CONVENTION.cell_dim!r} dimension")
 
     for lvl in levels:
         where = lvl or "/"
