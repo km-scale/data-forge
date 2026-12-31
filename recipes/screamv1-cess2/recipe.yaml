@@ -1,0 +1,102 @@
+# Recipe metadata, checked in CI by scripts/check_recipes.py.
+# `attributes`, `facets` and `store` are read by convert.py: they become the attributes of
+# the root, of every group and of every level of the store (Waterpark conventions).
+
+name: screamv1-cess2
+issue: 15
+maintainers:
+  - "@feng045"
+  - "@antarcticrainforest"
+license: CC-BY-4.0
+
+source:
+  description: SCREAMv1 Cess2 simulation (E3SM Atmosphere Model EAMxx), instantaneous output
+  format: netcdf                 # CDF5
+  grid: other                    # cubed sphere, physics grids ne1024pg2 and ne120pg2
+  native_resolution: "~3.25 km (ne1024pg2), ~25 km (ne120pg2)"
+
+target:
+  max_zoom: 10                   # ne1024 fields; the ne120 fields fill levels 8 and below
+  min_zoom: 0
+  # 1hr/point: pr, rlut, diag_equiv_reflectivity_vert_max; 3hr/point: everything (see README)
+  variables: [                  # all 73 output names (1hr/point: pr, rlut, dBZ max)
+    LongwaveCloudForcing, RimeWaterPath, SW_clrsky_flux_dn_at_model_top,
+    ShortwaveCloudForcing, T_mid_at_cldtop, cdnc_at_cldtop, cl,
+    cldfrac_ice_at_cldtop, cldfrac_liq_at_cldtop, cldfrac_tot_at_cldtop, cli, clivi,
+    cllvi, clw, diag_equiv_reflectivity_vert_max, eff_radius_qc_at_cldtop,
+    eff_radius_qi_at_cldtop, evspsbl, hfls, hfss, hur, hurs, hus, huss, intuaw,
+    intvaw, omega_at_2500m_above_surface, omega_at_5000m_above_surface,
+    omega_at_7500m_above_surface, p_mid_at_cldtop, pr, pres_msl, prra, prsn, prw,
+    ps, qm, qr, qrvi, rlds, rldscs, rlus, rlut, rlutcs, rsds, rsdscs, rsdt, rsus,
+    rsuscs, rsut, rsutcs, sfcWind, sfcWind100m, sftlf, sftof, ta, tas, tauu, tauv,
+    ts, ua, ua100m, uas, va, va100m, vas, wap, wap500, wap850, zg, zg200, zg300,
+    zg500
+  ]
+  chunks:                        # at every level from 7 up; shards up to 32 MiB
+    time: 16
+    cell: 65536                  # 4**8
+    plev: 1
+
+period:
+  start: 2019-08-01
+  end: 2021-03-05
+references: []
+
+hosting:
+  full:
+    location: producer           # NERSC
+    url: null
+    endpoint_url: null
+  waterpark_subset:
+    url: null
+    description: null
+
+# The converted sample (2019-08-08 and 09). waterpark-0 is readable without credentials;
+# s3://global-hackathon-27/screamv1/... once that name is served (freva-org/dkrz-deployments#183).
+sample_output:
+  url: s3://waterpark-0/global-hackathon-27/screamv1/screamv1-cess2-wp1.zarr
+  endpoint_url: https://s3.waterpark.dkrz.de
+
+# --- read by convert.py ----------------------------------------------------------------
+
+store:
+  name: screamv1-cess2-wp1.zarr  # <dataset>-wp<N>: N goes up with any change to written data
+  version: wp1
+
+attributes:
+  title: SCREAMv1 Cess2 on HEALPix
+  source: E3SM Atmosphere Model (EAMxx), SCREAMv1, simulation SCREAMv1.CESS2
+  institution: "Source: E3SM Project; converted with the km-scale/data-forge recipe screamv1-cess2"
+  institution_id: E3SM-Project
+  contact: e3sm-data-support@llnl.gov      # from the output files
+  references: https://github.com/km-scale/data-forge/issues/15
+  source_url: https://github.com/km-scale/data-forge/issues/15
+  license: CC-BY-4.0                        # data offer, issue 15
+  license_name: Creative Commons Attribution 4.0 International
+  license_url: https://creativecommons.org/licenses/by/4.0/
+  license_conditions: >-
+    Give appropriate credit to the producers (E3SM Project), provide a link to the licence
+    and indicate the changes made (see derived_data).
+  citation: ""                              # open: to be given by the producers
+  source_doi: ""                            # open: to be given by the producers
+  derived_data: >-
+    Derived data, not the original E3SM output: remapped conservatively to nested HEALPix
+    on WGS 84 and coarsened to lower levels with grid-doctor; variables renamed and
+    converted to SI/CMIP units (source name in original_name); pressure levels masked
+    outside the model's lowest and highest midpoint pressure; radar reflectivity averaged
+    as linear Z. No endorsement by the E3SM Project is implied.
+
+# Search facets (freva databrowser, STAC). frequency, time_aggregation, time_resolution,
+# level_type and grid_id are set per group and level by convert.py.
+facets:
+  project: global-hackathon-27
+  product: gridded
+  institute: e3sm-project
+  model: SCREAMv1
+  experiment: CESS2
+  realm: atmos
+  data_type: model
+  processing_level: remapped
+  format: zarr
+  grid_label: healpix
+  bbox: [0.0, 360.0, -90.0, 90.0]           # lon min, lon max, lat min, lat max

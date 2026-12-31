@@ -1,0 +1,64 @@
+# Environment of this recipe. `pixi run convert ...` runs it on the sample in one process,
+# `pixi run submit ...` runs it as a Slurm workflow with reflow (see README.md).
+# `pixi.lock` pins every package so the conversion can be rerun later exactly.
+
+[workspace]
+name = "screamv1-cess2"
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+requires-pixi = ">=0.81"
+
+[dependencies]
+python = "3.12.*"
+zarr = ">=3,<4"
+xarray = ">=2025.7.1"
+numpy = ">=2"
+dask = "*"
+netcdf4 = "*"
+scipy = "*"
+pyyaml = ">=6"
+s3fs = ">=2024.6"
+numba = "*"
+cftime = "*"                 # the noleap calendar of EAMxx
+# ESMF with MPI: grid-doctor computes the weights with ESMF_RegridWeightGen under MPI
+esmf = { version = "*", build = "mpi_openmpi_*" }
+esmpy = "*"
+
+[pypi-dependencies]
+# 2612.0.1: first release with level_name and write_pyramid_group
+grid-doctor = ">=2612.0.1"
+reflow-hpc = ">=2612.2.0"
+
+# Checks run by the data-forge repo (pre-commit and CI); not needed to run the conversion.
+[feature.check.dependencies]
+mypy = ">=1.11"
+pytest = ">=8"
+types-pyyaml = "*"
+
+[environments]
+default = { solve-group = "default" }
+check = { features = ["check"], solve-group = "default" }
+
+[tasks.convert]
+cmd = "python convert.py --recipe recipe.yaml --input '{{ input }}' --grids '{{ grids }}' --output '{{ output }}'"
+args = ["input", "grids", "output"]
+description = "Convert the sample in one process: EAMxx folder, SCRIP folder, output store"
+
+[tasks.submit]
+cmd = "python convert.py submit"
+description = "Run the conversion as a reflow workflow on Slurm (options: python convert.py submit --help)"
+
+[tasks.validate]
+cmd = "python ../../scripts/validate_healpix_zarr.py '{{ store }}' -v"
+args = ["store"]
+description = "Validate a converted store against the conventions"
+
+[tasks.typecheck]
+cmd = "mypy --config-file ../../mypy.ini convert.py"
+default-environment = "check"
+description = "mypy --strict on convert.py"
+
+[tasks.doctest]
+cmd = "pytest -c ../../pytest.ini --rootdir ../.. convert.py"
+default-environment = "check"
+description = "Run the doctests of convert.py"
